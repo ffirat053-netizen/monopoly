@@ -1,0 +1,6 @@
+{
+  "name": "Emlak Kralı",
+  "description": "Karadeniz bölgesi temalı, çevrimiçi çok oyunculu ve aynı cihazda oynanabilen klasik Monopoly oyunu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

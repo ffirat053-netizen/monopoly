@@ -1,0 +1,299 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    touch-action: manipulation;
+  }
+}
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-header {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+.app-pseudo-fullscreen,
+.app-pseudo-fullscreen body {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow-x: hidden;
+  overscroll-behavior: none;
+}
+
+.game-board-frame {
+  max-width: min(calc(100vw - 12px), 540px);
+}
+
+.game-dock-inline-mobile {
+  display: block;
+}
+
+.game-dock-side-landscape {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .game-board-frame {
+    max-width: min(calc(100dvh - 76px), calc(100vw - 396px));
+  }
+  .game-dock-inline-mobile {
+    display: none;
+  }
+  .game-dock-side-landscape {
+    display: block;
+  }
+}
+
+/* Mobile & small tablet landscape mode: fit entire board beside action dock & players */
+@media (orientation: landscape) and (max-height: 620px) {
+  .game-main-layout {
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    justify-content: center !important;
+    gap: 0.625rem !important;
+    padding-top: 0.375rem !important;
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom)) !important;
+    padding-left: max(0.5rem, env(safe-area-inset-left)) !important;
+    padding-right: max(0.5rem, env(safe-area-inset-right)) !important;
+  }
+
+  .game-board-column {
+    flex: 0 0 auto !important;
+    width: auto !important;
+  }
+
+  .game-board-frame {
+    width: min(calc(100dvh - 54px), calc(100vw - 265px)) !important;
+    max-width: min(calc(100dvh - 54px), calc(100vw - 265px)) !important;
+  }
+
+  .game-side-rail {
+    width: clamp(235px, 34vw, 330px) !important;
+    max-height: calc(100dvh - 54px);
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .game-dock-inline-mobile {
+    display: none !important;
+  }
+
+  .game-dock-side-landscape {
+    display: block !important;
+  }
+
+  .game-header-bar {
+    padding-top: max(0.25rem, env(safe-area-inset-top)) !important;
+    padding-bottom: 0.25rem !important;
+  }
+}
+
+html[data-fullscreen='true'] .game-board-frame {
+  max-width: min(calc(100vw - 10px), calc(100dvh - 165px));
+}
+
+@media (min-width: 1024px) {
+  html[data-fullscreen='true'] .game-board-frame {
+    max-width: min(calc(100dvh - 64px), calc(100vw - 384px));
+  }
+}
+
+@media (orientation: landscape) and (max-height: 620px) {
+  html[data-fullscreen='true'] .game-board-frame {
+    width: min(calc(100dvh - 46px), calc(100vw - 255px)) !important;
+    max-width: min(calc(100dvh - 46px), calc(100vw - 255px)) !important;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes dice-tumble {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-20deg) scale(1.1) translateY(-4px);
+  }
+  50% {
+    transform: rotate(16deg) scale(1.14) translateY(-6px);
+  }
+  75% {
+    transform: rotate(-10deg) scale(1.05) translateY(-2px);
+  }
+  100% {
+    transform: rotate(0deg) scale(1) translateY(0);
+  }
+}
+
+@keyframes token-hop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  45% {
+    transform: translateY(-8px) scale(1.16);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes card-reveal {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) rotateY(-24deg) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) scale(1);
+  }
+}
+
+@keyframes modal-settle {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-dice-tumble {
+  animation: dice-tumble 0.18s ease-in-out infinite;
+}
+
+.animate-token-hop {
+  animation: token-hop 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-card-reveal {
+  animation: card-reveal 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-modal-settle {
+  animation: modal-settle 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mortgaged-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(130, 32, 28, 0.16),
+    rgba(130, 32, 28, 0.16) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+.monopoly-board-grid {
+  display: grid;
+  grid-template-columns: 1.56fr repeat(9, 1fr) 1.56fr;
+  grid-template-rows: 1.56fr repeat(9, 1fr) 1.56fr;
+}
+
+/* Classic iconic Monopoly diagonal glossy red banner */
+.classic-monopoly-banner {
+  background: linear-gradient(180deg, #ff2b2b 0%, #e5131b 45%, #c40a11 100%);
+  border: 2.5px solid #111111;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -3px 0 rgba(90, 0, 0, 0.35),
+    0 6px 14px rgba(0, 0, 0, 0.28);
+}
+
+/* Classic Monopoly Community Chest & Chance flat card slots */
+.classic-card-slot-blue {
+  background: #3aa5f4;
+  border: 2px solid #0d4b82;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.14);
+}
+
+.classic-card-slot-orange {
+  background: #f7941d;
+  border: 2px solid #8a4300;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.14);
+}
+
+/* Classic pale mint Monopoly board surface */
+.monopoly-felt-paper {
+  background-color: #cde6d0;
+}
+
+.classic-mint-tile {
+  background-color: #cde6d0;
+}
+
+/* Recessed green baize dice tray */
+.dice-tray-felt {
+  background: radial-gradient(circle at 50% 35%, #19563c 0%, #0e3826 70%, #082418 100%);
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.52),
+    inset 0 0 0 1px rgba(214, 178, 92, 0.28),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Dark walnut parlor panel */
+.parlor-panel {
+  background: linear-gradient(180deg, rgba(28, 22, 17, 0.96) 0%, rgba(19, 15, 11, 0.97) 100%);
+  border: 1px solid rgba(209, 171, 88, 0.28);
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(247, 221, 154, 0.08);
+}
+
+@keyframes float-delta {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.04);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-16px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.96);
+  }
+}
+
+.animate-float-delta {
+  animation: float-delta 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dice-tumble,
+  .animate-token-hop,
+  .animate-card-reveal,
+  .animate-modal-settle,
+  .animate-float-delta {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,277 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null
+        && (
+          request.auth.token.email_verified == true
+          || request.auth.token.firebase.sign_in_provider == 'anonymous'
+        );
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 6 && code.matches('^[A-Z0-9]{4,6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidRoomCore(data) {
+      return data.keys().hasAll([
+          'roomCode',
+          'hostUid',
+          'memberUids',
+          'status',
+          'startingCash',
+          'houseRulesFreeParking',
+          'createdAt',
+          'updatedAt',
+          'turnCount',
+          'currentPlayerIndex',
+          'players',
+          'properties',
+          'dice',
+          'hasRolledThisTurn',
+          'lastRollWasDouble',
+          'phase',
+          'chanceDeck',
+          'communityDeck',
+          'freeParkingPot',
+          'logs',
+          'stateVersion'
+        ])
+        && data.keys().hasOnly([
+          'roomCode',
+          'hostUid',
+          'memberUids',
+          'status',
+          'startingCash',
+          'houseRulesFreeParking',
+          'createdAt',
+          'updatedAt',
+          'startedAt',
+          'finishedAt',
+          'turnCount',
+          'currentPlayerIndex',
+          'players',
+          'properties',
+          'dice',
+          'hasRolledThisTurn',
+          'lastRollWasDouble',
+          'phase',
+          'pendingBuy',
+          'pendingDebt',
+          'activeCardId',
+          'auction',
+          'pendingTrade',
+          'chanceDeck',
+          'communityDeck',
+          'freeParkingPot',
+          'logs',
+          'winnerId',
+          'stateVersion'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && isValidString(data.hostUid, 1, 128)
+        && data.memberUids is list
+        && data.memberUids.size() >= 1
+        && data.memberUids.size() <= 4
+        && data.memberUids[0] is string
+        && data.status in ['lobby', 'playing', 'finished']
+        && data.startingCash is number
+        && data.startingCash >= 1000
+        && data.startingCash <= 50000
+        && data.houseRulesFreeParking is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('startedAt' in data) || data.startedAt == null || data.startedAt is timestamp)
+        && (!('finishedAt' in data) || data.finishedAt == null || data.finishedAt is timestamp)
+        && data.turnCount is number
+        && data.turnCount >= 0
+        && data.turnCount <= 10000
+        && data.currentPlayerIndex is number
+        && data.currentPlayerIndex >= 0
+        && data.currentPlayerIndex <= 3
+        && data.players is list
+        && data.players.size() >= 1
+        && data.players.size() <= 4
+        && data.players[0] is map
+        && data.properties is map
+        && data.properties.size() <= 40
+        && data.dice is list
+        && data.dice.size() == 2
+        && data.dice[0] is number
+        && data.dice[0] >= 1
+        && data.dice[0] <= 6
+        && data.dice[1] is number
+        && data.dice[1] >= 1
+        && data.dice[1] <= 6
+        && data.hasRolledThisTurn is bool
+        && data.lastRollWasDouble is bool
+        && data.phase in ['ROLL', 'BUY_DECISION', 'AUCTION', 'CARD_REVEAL', 'DEBT', 'END_TURN']
+        && (!('pendingBuy' in data) || data.pendingBuy == null || data.pendingBuy is map)
+        && (!('pendingDebt' in data) || data.pendingDebt == null || data.pendingDebt is map)
+        && (!('activeCardId' in data) || data.activeCardId == null || isValidString(data.activeCardId, 1, 32))
+        && (!('auction' in data) || data.auction == null || data.auction is map)
+        && (!('pendingTrade' in data) || data.pendingTrade == null || data.pendingTrade is map)
+        && (!('winnerId' in data) || data.winnerId == null || (data.winnerId is number && data.winnerId >= 0 && data.winnerId <= 3))
+        && data.chanceDeck is list
+        && data.chanceDeck.size() <= 20
+        && data.communityDeck is list
+        && data.communityDeck.size() <= 20
+        && data.freeParkingPot is number
+        && data.freeParkingPot >= 0
+        && data.freeParkingPot <= 10000000
+        && data.logs is list
+        && data.logs.size() <= 40
+        && data.stateVersion is number
+        && data.stateVersion >= 0;
+    }
+
+    function isImmutablePreserved() {
+      return incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().stateVersion >= existing().stateVersion;
+    }
+
+    match /rooms/{roomCode} {
+      // Players read a specific room only by exact 4-6 char room code (never list/scrape)
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && isValidRoomCore(incoming())
+        && incoming().roomCode == roomCode
+        && incoming().hostUid == request.auth.uid
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().players.size() == 1
+        && incoming().status == 'lobby'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().stateVersion == 1;
+
+      allow update: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && isValidRoomCore(incoming())
+        && isImmutablePreserved()
+        && (
+          // Action 1: Join lobby room
+          (
+            existing().status == 'lobby'
+            && !(request.auth.uid in existing().memberUids)
+            && existing().memberUids.size() < 4
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().players.size() == existing().players.size() + 1
+            && request.auth.uid in incoming().memberUids
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'logs', 'updatedAt', 'stateVersion'])
+          )
+          ||
+          // Action 2: Leave lobby (non-host)
+          (
+            existing().status == 'lobby'
+            && request.auth.uid in existing().memberUids
+            && request.auth.uid != existing().hostUid
+            && !(request.auth.uid in incoming().memberUids)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'logs', 'updatedAt', 'stateVersion'])
+          )
+          ||
+          // Action 3: Host updates lobby config, adds/removes AI, or starts game
+          (
+            existing().status == 'lobby'
+            && existing().hostUid == request.auth.uid
+            && incoming().status in ['lobby', 'playing']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'players', 'startingCash', 'houseRulesFreeParking', 'chanceDeck', 'communityDeck', 'startedAt', 'logs', 'updatedAt', 'stateVersion'])
+          )
+          ||
+          // Action 4: Active gameplay mutation by any room member
+          (
+            existing().status == 'playing'
+            && request.auth.uid in existing().memberUids
+            && incoming().status in ['playing', 'finished']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'turnCount',
+              'currentPlayerIndex',
+              'players',
+              'properties',
+              'dice',
+              'hasRolledThisTurn',
+              'lastRollWasDouble',
+              'phase',
+              'pendingBuy',
+              'pendingDebt',
+              'activeCardId',
+              'auction',
+              'pendingTrade',
+              'chanceDeck',
+              'communityDeck',
+              'freeParkingPot',
+              'logs',
+              'winnerId',
+              'finishedAt',
+              'updatedAt',
+              'stateVersion'
+            ])
+          )
+          ||
+          // Action 5: Host initiates rematch after finished game
+          (
+            existing().status == 'finished'
+            && existing().hostUid == request.auth.uid
+            && incoming().status == 'playing'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'turnCount',
+              'currentPlayerIndex',
+              'players',
+              'properties',
+              'dice',
+              'hasRolledThisTurn',
+              'lastRollWasDouble',
+              'phase',
+              'pendingBuy',
+              'pendingDebt',
+              'activeCardId',
+              'auction',
+              'pendingTrade',
+              'chanceDeck',
+              'communityDeck',
+              'freeParkingPot',
+              'logs',
+              'winnerId',
+              'startedAt',
+              'finishedAt',
+              'updatedAt',
+              'stateVersion'
+            ])
+          )
+        );
+
+      // Host may delete room only while still in lobby
+      allow delete: if isSignedIn()
+        && isValidRoomCode(roomCode)
+        && existing().hostUid == request.auth.uid
+        && existing().status == 'lobby';
+    }
+  }
+}

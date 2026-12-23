@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Monopoly Karadeniz Room",
+      "description": "Real-time multiplayer game room storing lobby players, board property state, dice, trades, auctions, and compact logs.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[A-Z0-9]{4}$",
+          "description": "Unique 4-character uppercase alphanumeric room code."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the room creator."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1-4) of Firebase Auth UIDs belonging to this room."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["lobby", "playing", "finished"],
+          "description": "Current room lifecycle state."
+        },
+        "startingCash": {
+          "type": "integer",
+          "description": "Starting cash amount for each player (1000-5000)."
+        },
+        "houseRulesFreeParking": {
+          "type": "boolean",
+          "description": "Whether tax payments collect in Free Parking pot."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last room mutation."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when the match began."
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when the match ended."
+        },
+        "turnCount": {
+          "type": "integer",
+          "description": "Current turn counter."
+        },
+        "currentPlayerIndex": {
+          "type": "integer",
+          "description": "Index of the player whose turn is active (0-3)."
+        },
+        "players": {
+          "type": "array",
+          "description": "Bounded list (1-4) of player state objects."
+        },
+        "properties": {
+          "type": "object",
+          "description": "Map of ownable board square IDs to ownership, houses, and mortgage status."
+        },
+        "dice": {
+          "type": "array",
+          "description": "Two dice values between 1 and 6."
+        },
+        "hasRolledThisTurn": {
+          "type": "boolean",
+          "description": "Whether the current player has rolled this turn."
+        },
+        "lastRollWasDouble": {
+          "type": "boolean",
+          "description": "Whether the last dice roll was doubles."
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["ROLL", "BUY_DECISION", "AUCTION", "CARD_REVEAL", "DEBT", "END_TURN"],
+          "description": "Current phase within a turn."
+        },
+        "pendingBuy": {
+          "type": "object",
+          "description": "Property awaiting buy/auction decision, or null."
+        },
+        "pendingDebt": {
+          "type": "object",
+          "description": "Debt awaiting settlement, or null."
+        },
+        "activeCardId": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "ID of currently revealed Chance or Community card, or null."
+        },
+        "auction": {
+          "type": "object",
+          "description": "Active property auction state, or null."
+        },
+        "pendingTrade": {
+          "type": "object",
+          "description": "Active trade offer between two players, or null."
+        },
+        "chanceDeck": {
+          "type": "array",
+          "description": "Ordered Chance card IDs (max 20)."
+        },
+        "communityDeck": {
+          "type": "array",
+          "description": "Ordered Community card IDs (max 20)."
+        },
+        "freeParkingPot": {
+          "type": "integer",
+          "description": "Accumulated tax pool for Free Parking house rule."
+        },
+        "logs": {
+          "type": "array",
+          "description": "Recent compact activity log entries (max 40)."
+        },
+        "winnerId": {
+          "type": "integer",
+          "description": "Player ID of the winner when finished, or null."
+        },
+        "stateVersion": {
+          "type": "integer",
+          "description": "Monotonically increasing state version counter."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "memberUids",
+        "status",
+        "startingCash",
+        "houseRulesFreeParking",
+        "createdAt",
+        "updatedAt",
+        "turnCount",
+        "currentPlayerIndex",
+        "players",
+        "properties",
+        "dice",
+        "hasRolledThisTurn",
+        "lastRollWasDouble",
+        "phase",
+        "chanceDeck",
+        "communityDeck",
+        "freeParkingPot",
+        "logs",
+        "stateVersion"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Multiplayer Monopoly Karadeniz game rooms keyed by 4-character uppercase room code."
+    }
+  }
+}
