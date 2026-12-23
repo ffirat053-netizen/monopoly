@@ -1,6 +1,6 @@
 {
-  "appId": "com.esnafsimulator.app",
-  "appName": "Esnaf Simülatör",
+  "appId": "com.familyworld.app",
+  "appName": "FAMILY WORLD",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

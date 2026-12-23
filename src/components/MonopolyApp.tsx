@@ -1,17 +1,23 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   ArrowLeft,
   ArrowLeftRight,
   BookOpen,
+  Box,
   Clock,
+  Cloud,
   History,
+  LayoutGrid,
   LogOut,
   Maximize2,
   Minimize2,
   RotateCcw,
   RotateCw,
   Share2,
+  Sun,
+  Target,
   Volume2,
   VolumeX,
   Wifi,
@@ -67,6 +73,7 @@ import {
 } from '../game/types';
 import {
   auth,
+  db,
   firebaseConfigured,
   signInAsGuest,
   signInWithApple,
@@ -88,6 +95,7 @@ import {
   toStringKeyedProperties,
 } from '../firebase/rooms';
 import { BoardView } from './BoardView';
+import { Board3DView } from './Board3DView';
 import { MobileActionDock } from './MobileActionDock';
 import { SideGameRail, type CashDeltaNotice } from './SideGameRail';
 import { PropertyDeedModal } from './PropertyDeedModal';
@@ -97,7 +105,25 @@ import { CardRevealModal, GameOverModal, LogModal, RulesModal } from './Modals';
 import { LobbyScreen } from './LobbyScreen';
 import { WaitingRoom } from './WaitingRoom';
 import { KaradenizRadio } from './KaradenizRadio';
+import { QuestsModal } from './QuestsModal';
+import { GameCommentator } from './GameCommentator';
 import { useFullscreen } from '../hooks/useFullscreen';
+import {
+  DAY_PHASE_INFO,
+  PHASE_DURATION_SEC,
+  formatCountdown,
+  getActiveMarketEvent,
+  getCurrentSeason,
+  getDayPhaseFromHour,
+  getIstanbulClockText,
+  loadSavedQuests,
+  saveQuests,
+  spawnReplacementSprintQuest,
+  type DayPhase,
+  type QuestMetric,
+  type TimeMode,
+  type TimedQuest,
+} from '../game/realLife';
 
 
 const LOCAL_SAVE_KEY = 'emlak_krali_karadeniz_local_v1';
@@ -156,6 +182,14 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
   const [rulesOpen, setRulesOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [muted, setMuted] = useState(() => sound.isMuted());
+  const [use3D, setUse3D] = useState(true);
+  const [questsOpen, setQuestsOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timeMode, setTimeMode] = useState<TimeMode>('live');
+  const [quests, setQuests] = useState<TimedQuest[]>(() => loadSavedQuests(Date.now()));
+  const [phaseStartedAt, setPhaseStartedAt] = useState(() => Date.now());
+  const questSeedRef = useRef(1);
+  const autoActKeyRef = useRef<string | null>(null);
   const [copiedToast, setCopiedToast] = useState(false);
   const [hasSavedLocal, setHasSavedLocal] = useState(() => Boolean(loadLocalSavedGame()));
   const [onlineStatus, setOnlineStatus] = useState<'online' | 'reconnecting' | 'offline'>(() =>
@@ -270,11 +304,63 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
     };
   }, [mode]);
 
-  // Reset 60s inactivity timer on any game state update
+  // Reset 60s inactivity & phase countdown timers on any game state update
   useEffect(() => {
-    setLastActivityAt(Date.now());
+    const now = Date.now();
+    setLastActivityAt(now);
     setIdleSeconds(0);
-  }, [roomState?.stateVersion, roomState?.currentPlayerIndex, roomState?.phase]);
+    setPhaseStartedAt(now);
+  }, [
+    roomState?.stateVersion,
+    roomState?.currentPlayerIndex,
+    roomState?.phase,
+    roomState?.auction?.turnIndex,
+    roomState?.auction?.currentBid,
+  ]);
+
+  // Real-life 1-second Istanbul clock & live quest expiry ticker
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const t = Date.now();
+      setNowMs(t);
+      setQuests((prev) => {
+        let changed = false;
+        const next = prev.map((q) => {
+          if (!q.claimed && q.progress < q.target && !q.expired && t >= q.expiresAtMs) {
+            changed = true;
+            return { ...q, expired: true };
+          }
+          return q;
+        });
+        if (changed) saveQuests(next, t);
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Helper to advance matching active quests
+  const advanceQuests = useCallback((metric: QuestMetric, delta = 1, absoluteValue?: number) => {
+    const t = Date.now();
+    setQuests((prev) => {
+      let changed = false;
+      const next = prev.map((q) => {
+        if (q.claimed || q.expired || q.metric !== metric) return q;
+        if (t >= q.expiresAtMs && q.progress < q.target) return q;
+        const nextProg =
+          absoluteValue !== undefined
+            ? Math.max(q.progress, absoluteValue)
+            : Math.min(q.target, q.progress + delta);
+        if (nextProg !== q.progress) {
+          changed = true;
+          return { ...q, progress: nextProg };
+        }
+        return q;
+      });
+      if (changed) saveQuests(next, t);
+      return changed ? next : prev;
+    });
+  }, []);
 
   // Tick inactivity seconds in online active games
   useEffect(() => {
@@ -318,7 +404,7 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
     return unsub;
   }, [mode, activeRoomCode, authUser]);
 
-  // Persist local Pass & Play state automatically
+  // Persist local Pass & Play state automatically (+ Firestore cloud backup when signed in with Google)
   useEffect(() => {
     if (mode !== 'local' || !roomState) return;
     try {
@@ -327,7 +413,58 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
     } catch {
       // ignore quota errors
     }
-  }, [mode, roomState]);
+
+    if (!authUser || authUser.isAnonymous || !db) return;
+    const firestore = db;
+    const timer = window.setTimeout(async () => {
+      try {
+        await setDoc(
+          doc(firestore, 'users', authUser.uid, 'monopoly_saves', 'latest'),
+          {
+            roomState: JSON.parse(JSON.stringify(roomState)),
+            quests: JSON.parse(JSON.stringify(quests)),
+            updatedAt: Date.now(),
+            email: authUser.email ?? null,
+          },
+          { merge: true }
+        );
+      } catch {
+        // Fallback silently to localStorage if offline or blocked by rules
+      }
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [mode, roomState, authUser, quests]);
+
+  // Restore cloud save from Firestore when a Google user signs in
+  useEffect(() => {
+    if (!authUser || authUser.isAnonymous || !db) return;
+    const firestore = db;
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDoc(doc(firestore, 'users', authUser.uid, 'monopoly_saves', 'latest'));
+        if (cancelled || !snap.exists()) return;
+        const data = snap.data() as { roomState?: RoomStateDoc; quests?: TimedQuest[] };
+        if (data.roomState && Array.isArray(data.roomState.players) && data.roomState.players.length >= 2) {
+          try {
+            localStorage.setItem(LOCAL_SAVE_KEY, JSON.stringify(data.roomState));
+          } catch {
+            // ignore
+          }
+          setHasSavedLocal(true);
+        }
+        if (Array.isArray(data.quests) && data.quests.length > 0) {
+          setQuests(data.quests);
+          saveQuests(data.quests, Date.now());
+        }
+      } catch {
+        // ignore rules / offline error gracefully
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
 
   const applyMutation = useCallback(
     async (updater: (current: RoomStateDoc) => Partial<RoomStateDoc> | null) => {
@@ -392,6 +529,8 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
 
     const d1 = 1 + Math.floor(Math.random() * 6);
     const d2 = 1 + Math.floor(Math.random() * 6);
+    advanceQuests('rolls', 1);
+    if (d1 === d2) advanceQuests('doubles', 1);
 
     window.setTimeout(async () => {
       setDiceRolling(false);
@@ -401,12 +540,13 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
       });
       sound.step();
     }, 520);
-  }, [roomState, diceRolling, applyMutation]);
+  }, [roomState, diceRolling, applyMutation, advanceQuests]);
 
   const handleBuy = useCallback(async () => {
     sound.buy();
+    advanceQuests('buys', 1);
     await applyMutation((cur) => applyBuyProperty(cur));
-  }, [applyMutation]);
+  }, [applyMutation, advanceQuests]);
 
   const handleStartAuction = useCallback(async () => {
     await applyMutation((cur) => applyStartAuction(cur));
@@ -415,9 +555,10 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
   const handleAuctionBid = useCallback(
     async (amount: number) => {
       sound.bid();
+      advanceQuests('trades_or_auctions', 1);
       await applyMutation((cur) => applyAuctionBid(cur, amount));
     },
-    [applyMutation]
+    [applyMutation, advanceQuests]
   );
 
   const handleAuctionPass = useCallback(async () => {
@@ -426,8 +567,9 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
 
   const handleApplyCard = useCallback(async () => {
     sound.card();
+    advanceQuests('cards', 1);
     await applyMutation((cur) => applyCardEffect(cur));
-  }, [applyMutation]);
+  }, [applyMutation, advanceQuests]);
 
   const handleEndTurn = useCallback(async () => {
     await applyMutation((cur) => applyEndTurn(cur));
@@ -447,9 +589,10 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
     async (squareId: number) => {
       if (!myPlayer) return;
       sound.build();
+      advanceQuests('builds', 1);
       await applyMutation((cur) => applyBuildHouse(cur, myPlayer.id, squareId));
     },
-    [myPlayer, applyMutation]
+    [myPlayer, applyMutation, advanceQuests]
   );
 
   const handleSell = useCallback(
@@ -630,12 +773,142 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
     sound.victory();
   }, [applyMutation]);
 
+  // Track cash peak quest progress automatically
+  useEffect(() => {
+    if (!myPlayer || roomState?.status !== 'playing') return;
+    advanceQuests('cash_peak', 0, myPlayer.cash);
+  }, [myPlayer?.cash, roomState?.status, advanceQuests]);
+
+  const handleClaimQuest = useCallback(
+    async (questId: string) => {
+      const target = quests.find((q) => q.id === questId && !q.claimed && q.progress >= q.target);
+      if (!target) return;
+      const recipientId = myPlayer?.id ?? currentPlayer?.id;
+      const t = Date.now();
+      const updated = quests.map((q) => (q.id === questId ? { ...q, claimed: true } : q));
+      setQuests(updated);
+      saveQuests(updated, t);
+      sound.cashIn();
+      if (recipientId !== undefined) {
+        await applyMutation((cur) => ({
+          players: cur.players.map((p) =>
+            p.id === recipientId ? { ...p, cash: p.cash + target.rewardCash } : p
+          ),
+          logs: [
+            ...cur.logs,
+            {
+              id: Date.now(),
+              turn: cur.turnCount,
+              text: `Görev tamamlandı: "${target.title}" (+${target.rewardCash.toLocaleString('tr-TR')} ₺)`,
+              tone: 'win' as const,
+            },
+          ].slice(-40),
+        }));
+      }
+    },
+    [quests, myPlayer, currentPlayer, applyMutation]
+  );
+
+  const handleRefreshSprintQuests = useCallback(() => {
+    const t = Date.now();
+    setQuests((prev) => {
+      const daily = prev.filter((q) => q.kind === 'daily');
+      const freshSprints = [0, 1, 2].map((i) => {
+        questSeedRef.current += 1;
+        return spawnReplacementSprintQuest(t, questSeedRef.current + i);
+      });
+      const next = [...daily, ...freshSprints];
+      saveQuests(next, t);
+      return next;
+    });
+  }, []);
+
+  const cycleTimeMode = useCallback(() => {
+    const order: TimeMode[] = ['live', 'sabah', 'gunduz', 'aksam', 'gece'];
+    setTimeMode((cur) => order[(order.indexOf(cur) + 1) % order.length]);
+  }, []);
+
   // Victory sound trigger
   useEffect(() => {
     if (roomState?.status === 'finished') {
       sound.victory();
     }
   }, [roomState?.status]);
+
+  // Real-life clock & active phase countdown enforcement
+  const istanbulClock = getIstanbulClockText(new Date(nowMs));
+  const currentSeason = getCurrentSeason(new Date(nowMs));
+  const effectiveDayPhase: DayPhase =
+    timeMode === 'live' ? getDayPhaseFromHour(istanbulClock.hour) : timeMode;
+  const activePhaseInfo = DAY_PHASE_INFO[effectiveDayPhase];
+  const { event: activeMarketEvent, remainingSec: marketRemainingSec } =
+    getActiveMarketEvent(nowMs);
+  const claimableQuestCount = quests.filter((q) => !q.claimed && q.progress >= q.target).length;
+
+  const phaseBudgetSec = roomState ? PHASE_DURATION_SEC[roomState.phase] : 45;
+  const phaseElapsedSec = Math.max(0, Math.floor((nowMs - phaseStartedAt) / 1000));
+  const phaseSecondsLeft = Math.max(0, phaseBudgetSec - phaseElapsedSec);
+  const phaseLabelMap: Record<string, string> = {
+    ROLL: 'Zar Süresi',
+    BUY_DECISION: 'Satın Alma',
+    AUCTION: 'Artırma',
+    CARD_REVEAL: 'Kart Süresi',
+    DEBT: 'Ödeme Süresi',
+    END_TURN: 'Tur Bitirme',
+  };
+
+  useEffect(() => {
+    if (!roomState || roomState.status !== 'playing' || diceRolling) return;
+    if (phaseSecondsLeft > 0) return;
+
+    const actionKey = `${roomState.stateVersion}_${roomState.phase}_${roomState.auction?.turnIndex ?? 0}`;
+    if (autoActKeyRef.current === actionKey) return;
+
+    if (roomState.phase === 'AUCTION' && roomState.auction) {
+      const bidderId =
+        roomState.auction.activeBidderIds[
+          roomState.auction.turnIndex % Math.max(1, roomState.auction.activeBidderIds.length)
+        ];
+      const bidder = roomState.players.find((p) => p.id === bidderId);
+      const canExpireBidder =
+        bidder && !bidder.isAI && (mode === 'local' || myPlayer?.id === bidder.id);
+      if (canExpireBidder) {
+        autoActKeyRef.current = actionKey;
+        handleAuctionPass();
+      }
+      return;
+    }
+
+    if (!canActTurn) return;
+    autoActKeyRef.current = actionKey;
+
+    if (roomState.phase === 'ROLL') handleRoll();
+    else if (roomState.phase === 'BUY_DECISION') handleStartAuction();
+    else if (roomState.phase === 'CARD_REVEAL') handleApplyCard();
+    else if (roomState.phase === 'END_TURN') handleEndTurn();
+    else if (
+      roomState.phase === 'DEBT' &&
+      roomState.pendingDebt &&
+      currentPlayer &&
+      currentPlayer.cash >= roomState.pendingDebt.amount
+    ) {
+      handlePayDebt();
+    }
+  }, [
+    roomState,
+    diceRolling,
+    phaseSecondsLeft,
+    mode,
+    myPlayer,
+    canActTurn,
+    currentPlayer,
+    handleRoll,
+    handleStartAuction,
+    handleApplyCard,
+    handleEndTurn,
+    handleAuctionPass,
+    handlePayDebt,
+  ]);
 
   // Automated AI Turn Loop (runs strictly on host device or local game)
   useEffect(() => {
@@ -730,7 +1003,39 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
     };
   }, [roomState, controlsAI, diceRolling, applyMutation, handleRoll]);
 
-  // Keyboard shortcut: Space to Roll / End Turn when active
+  // Auto-continue turn seamlessly after player finishes moving in END_TURN (no manual "Turu Bitir" needed)
+  useEffect(() => {
+    if (
+      !roomState ||
+      roomState.status !== 'playing' ||
+      roomState.phase !== 'END_TURN' ||
+      !canActTurn ||
+      diceRolling ||
+      selectedSquareId !== null ||
+      tradeModalOpen ||
+      rulesOpen ||
+      logsOpen ||
+      questsOpen
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleEndTurn();
+    }, 1350);
+    return () => window.clearTimeout(timer);
+  }, [
+    roomState,
+    canActTurn,
+    diceRolling,
+    selectedSquareId,
+    tradeModalOpen,
+    rulesOpen,
+    logsOpen,
+    questsOpen,
+    handleEndTurn,
+  ]);
+
+  // Keyboard shortcut: Space to Roll when active
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || !canActTurn || !roomState) return;
@@ -739,11 +1044,10 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
       if (selectedSquareId !== null || tradeModalOpen || rulesOpen || logsOpen) return;
       e.preventDefault();
       if (roomState.phase === 'ROLL' && !diceRolling) handleRoll();
-      else if (roomState.phase === 'END_TURN') handleEndTurn();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canActTurn, roomState, diceRolling, selectedSquareId, tradeModalOpen, rulesOpen, logsOpen, handleRoll, handleEndTurn]);
+  }, [canActTurn, roomState, diceRolling, selectedSquareId, tradeModalOpen, rulesOpen, logsOpen, handleRoll]);
 
   // --- Lobby Handlers ---
 
@@ -1016,7 +1320,7 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
             className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] z-30 inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#fffdf7]/95 hover:bg-white border border-[#d6b368] text-[#1f2421] text-[12.5px] font-bold shadow-lg cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Esnaf’a Dön</span>
+            <span>Diğer Oyunlar</span>
           </button>
         )}
         <button
@@ -1111,7 +1415,7 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
     : undefined;
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col bg-[#1b3a2b] text-[#f7f2e8]">
+    <div className="game-root-shell relative min-h-screen w-full overflow-x-hidden flex flex-col bg-[#1b3a2b] text-[#f7f2e8]">
       {/* Calm classic matte green tabletop backdrop letting the pale-mint board pop */}
       <div className="fixed inset-0 bg-[radial-gradient(circle_at_45%_20%,#295740_0%,#1c3d2d_55%,#12281d_100%)] pointer-events-none" />
 
@@ -1123,10 +1427,10 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
               type="button"
               onClick={onExitToHub}
               className="inline-flex items-center gap-1 h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg bg-[#274a38] hover:bg-[#315d46] border border-[#cde6d0]/25 text-[11px] sm:text-[12px] font-semibold text-[#f7f4eb] cursor-pointer whitespace-nowrap shrink-0"
-              aria-label="Esnaf’a dön"
+              aria-label="Diğer oyunlar"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Esnaf</span>
+              <span className="hidden sm:inline">Oyunlar</span>
             </button>
           )}
           <span
@@ -1176,6 +1480,27 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {firebaseConfigured && (!authUser || authUser.isAnonymous) ? (
+            <button
+              type="button"
+              onClick={handleSignInGoogle}
+              disabled={busy}
+              className="inline-flex items-center justify-center gap-1 h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg bg-[#fffdf7] hover:bg-white border border-[#e6c97c]/70 text-[11px] sm:text-[11.5px] font-bold text-[#1b2a22] cursor-pointer whitespace-nowrap disabled:opacity-60"
+              title="Verilerinizi Google hesabınızla kaydedin"
+              aria-label="Google ile Giriş Yap"
+            >
+              <Cloud className="w-3.5 h-3.5 text-[#1a73e8]" />
+              <span className="hidden md:inline">Google Kayıt</span>
+            </button>
+          ) : authUser && !authUser.isAnonymous ? (
+            <span
+              className="hidden md:inline-flex items-center gap-1 h-7 sm:h-8 px-2 rounded-lg bg-[#16422f] border border-[#4bb57b]/40 text-[11px] font-semibold text-[#b8f5d1] whitespace-nowrap"
+              title={`Bulut kaydı aktif: ${authUser.email || authUser.displayName || ''}`}
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span className="max-w-[92px] truncate">{authUser.displayName?.split(' ')[0] || 'Kayıtlı'}</span>
+            </span>
+          ) : null}
           {pendingTradeBadgeCount > 0 && (
             <button
               type="button"
@@ -1190,6 +1515,34 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
               </span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setQuestsOpen(true)}
+            className="relative inline-flex items-center justify-center gap-1 h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg bg-[#274a38] hover:bg-[#315d46] border border-[#cde6d0]/25 text-[11px] sm:text-[12px] font-semibold text-[#f7f4eb] cursor-pointer whitespace-nowrap"
+            aria-label="Süreli görevler"
+          >
+            <Target className="w-3.5 h-3.5 text-[#e6c97c]" />
+            <span className="hidden sm:inline">Görevler</span>
+            {claimableQuestCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-[#e6c97c] text-[#0c261b] text-[10px] font-mono font-bold">
+                {claimableQuestCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setUse3D((v) => !v)}
+            className={`inline-flex items-center justify-center gap-1.5 h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg border text-[11px] sm:text-[12px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+              use3D
+                ? 'bg-[#c9a24b] hover:bg-[#d8b461] border-[#e6c97c] text-[#0c261b]'
+                : 'bg-[#271f17] hover:bg-[#362b20] border-[#c9a24b]/25 text-[#ede5d4]'
+            }`}
+            title={use3D ? '2D görünüme geç' : '3D görünüme geç'}
+            aria-label={use3D ? '2D görünüme geç' : '3D görünüme geç'}
+          >
+            {use3D ? <Box className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
+            <span>{use3D ? '3D' : '2D'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setLogsOpen(true)}
@@ -1267,48 +1620,121 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
         </div>
       )}
 
+      {/* Real-Life Status & Active Countdown Bar */}
+      <div className="relative z-10 w-full bg-[#0d1f16]/90 border-b border-[#cde6d0]/12 px-3 sm:px-4 py-1.5 text-[11px] text-[#e8e2d2]">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+            <span className="font-mono font-bold text-[#f7df9d]">{istanbulClock.timeText}</span>
+            <span aria-hidden="true">·</span>
+            <span>{activePhaseInfo.label}</span>
+            <span aria-hidden="true">·</span>
+            <span className="hidden sm:inline">{currentSeason.label}</span>
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
+            <button
+              type="button"
+              onClick={cycleTimeMode}
+              className="inline-flex items-center gap-1 text-[#9cf0be] hover:text-white font-semibold cursor-pointer whitespace-nowrap"
+              title="Işık ve saat modunu değiştir"
+            >
+              <Sun className="w-3 h-3" />
+              <span>{timeMode === 'live' ? 'Canlı Saat' : `Önizleme: ${activePhaseInfo.label}`}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+            <span className="hidden md:inline text-[#f5dfb0]">
+              {activeMarketEvent.title} · {formatCountdown(marketRemainingSec)}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 font-mono font-bold ${
+                phaseSecondsLeft <= 7 ? 'text-[#ff9c94]' : 'text-[#e6c97c]'
+              }`}
+            >
+              <Clock className="w-3 h-3" />
+              <span>
+                {phaseLabelMap[roomState.phase] || 'Süre'}: {phaseSecondsLeft} sn
+              </span>
+            </span>
+            <span className="text-[#cde6d0]/75 font-mono">
+              Maç: {formatCountdown(Math.max(0, Math.floor((nowMs - startedAtMs) / 1000)))}
+            </span>
+          </div>
+        </div>
+        <div className="max-w-[1440px] mx-auto mt-1 h-0.5 rounded-full bg-white/10 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-300 ${
+              phaseSecondsLeft <= 7 ? 'bg-[#e06a64]' : 'bg-[#e6c97c]'
+            }`}
+            style={{ width: `${Math.max(0, Math.min(100, (phaseSecondsLeft / phaseBudgetSec) * 100))}%` }}
+          />
+        </div>
+      </div>
+
       {/* Main Play Area */}
       <main className="game-main-layout relative z-10 flex-1 w-full max-w-[1440px] mx-auto px-1.5 py-2 sm:p-4 safe-pb flex flex-col lg:flex-row items-center lg:items-start justify-center gap-3 lg:gap-5">
         {/* Board Column */}
         <div className="game-board-column w-full flex-1 flex flex-col items-center justify-center gap-2.5 min-w-0">
           {currentPlayer && (
             <>
-              <BoardView
-                properties={roomState.properties}
-                players={roomState.players}
+              {use3D ? (
+                <Board3DView
+                  properties={roomState.properties}
+                  players={roomState.players}
+                  currentPlayer={currentPlayer}
+                  dice={roomState.dice}
+                  diceRolling={diceRolling}
+                  phase={roomState.phase}
+                  freeParkingPot={roomState.freeParkingPot}
+                  houseRulesFreeParking={roomState.houseRulesFreeParking}
+                  lastLog={roomState.logs[roomState.logs.length - 1]}
+                  dayPhase={effectiveDayPhase}
+                  onSelectSquare={(id) => setSelectedSquareId(id)}
+                />
+              ) : (
+                <BoardView
+                  properties={roomState.properties}
+                  players={roomState.players}
+                  currentPlayer={currentPlayer}
+                  dice={roomState.dice}
+                  diceRolling={diceRolling}
+                  phase={roomState.phase}
+                  freeParkingPot={roomState.freeParkingPot}
+                  houseRulesFreeParking={roomState.houseRulesFreeParking}
+                  lastLog={roomState.logs[roomState.logs.length - 1]}
+                  canAct={canActTurn}
+                  waitingLabel={
+                    currentPlayer.isAI
+                      ? `${currentPlayer.name} oynuyor…`
+                      : canActTurn
+                      ? 'Senin sıran!'
+                      : `${currentPlayer.name} bekleniyor…`
+                  }
+                  pendingBuySquareName={pendingBuySq?.name}
+                  pendingBuyPrice={pendingBuySq?.price}
+                  canAffordPendingBuy={Boolean(pendingBuySq && currentPlayer.cash >= (pendingBuySq.price ?? 0))}
+                  pendingDebtAmount={roomState.pendingDebt?.amount}
+                  pendingDebtReason={roomState.pendingDebt?.reason}
+                  onSelectSquare={(id) => setSelectedSquareId(id)}
+                  onRoll={handleRoll}
+                  onBuyProperty={handleBuy}
+                  onAuctionProperty={handleStartAuction}
+                  onEndTurn={handleEndTurn}
+                  onPayJail={handlePayJail}
+                  onUseJailCard={handleUseJailCard}
+                  onPayDebt={handlePayDebt}
+                  onDeclareBankruptcy={handleDeclareBankruptcy}
+                  buildableSquareId={firstBuildableId}
+                  buildableLabel={firstBuildableLabel}
+                  onQuickBuild={(id) => setSelectedSquareId(id)}
+                  lastRollWasDouble={roomState.lastRollWasDouble}
+                />
+              )}
+              <GameCommentator
+                latestLog={roomState.logs[roomState.logs.length - 1]}
                 currentPlayer={currentPlayer}
-                dice={roomState.dice}
-                diceRolling={diceRolling}
                 phase={roomState.phase}
-                freeParkingPot={roomState.freeParkingPot}
-                houseRulesFreeParking={roomState.houseRulesFreeParking}
-                lastLog={roomState.logs[roomState.logs.length - 1]}
-                canAct={canActTurn}
-                waitingLabel={
-                  currentPlayer.isAI
-                    ? `${currentPlayer.name} oynuyor…`
-                    : canActTurn
-                    ? 'Senin sıran!'
-                    : `${currentPlayer.name} bekleniyor…`
-                }
-                pendingBuySquareName={pendingBuySq?.name}
-                pendingBuyPrice={pendingBuySq?.price}
-                canAffordPendingBuy={Boolean(pendingBuySq && currentPlayer.cash >= (pendingBuySq.price ?? 0))}
-                pendingDebtAmount={roomState.pendingDebt?.amount}
-                pendingDebtReason={roomState.pendingDebt?.reason}
-                onSelectSquare={(id) => setSelectedSquareId(id)}
-                onRoll={handleRoll}
-                onBuyProperty={handleBuy}
-                onAuctionProperty={handleStartAuction}
-                onEndTurn={handleEndTurn}
-                onPayJail={handlePayJail}
-                onUseJailCard={handleUseJailCard}
-                onPayDebt={handlePayDebt}
-                onDeclareBankruptcy={handleDeclareBankruptcy}
-                buildableSquareId={firstBuildableId}
-                buildableLabel={firstBuildableLabel}
-                onQuickBuild={(id) => setSelectedSquareId(id)}
-                lastRollWasDouble={roomState.lastRollWasDouble}
+                dice={roomState.dice}
+                turnCount={roomState.turnCount}
               />
               <div className="game-dock-inline-mobile w-full">
                 <MobileActionDock
@@ -1501,6 +1927,22 @@ export default function MonopolyApp({ onExitToHub, onWinPrize }: MonopolyAppProp
 
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
       {logsOpen && <LogModal logs={roomState.logs} onClose={() => setLogsOpen(false)} />}
+      {questsOpen && (
+        <QuestsModal
+          nowMs={nowMs}
+          clockText={istanbulClock.timeText}
+          dateText={istanbulClock.dateText}
+          seasonLabel={currentSeason.label}
+          seasonAtmosphere={currentSeason.atmosphere}
+          phaseInfo={activePhaseInfo}
+          marketEvent={activeMarketEvent}
+          marketRemainingSec={marketRemainingSec}
+          quests={quests}
+          onClaimQuest={handleClaimQuest}
+          onRefreshSprintQuests={handleRefreshSprintQuests}
+          onClose={() => setQuestsOpen(false)}
+        />
+      )}
 
       {roomState.status === 'finished' && (
         <GameOverModal

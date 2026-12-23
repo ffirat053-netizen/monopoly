@@ -1,11 +1,11 @@
 {
-  "name": "Esnaf Simülatör",
-  "short_name": "Esnaf",
-  "description": "Esnaf Simülatör — Ticaret, dükkân, çiftlik, borsa ve Karadeniz Monopoly bir arada.",
+  "name": "Karadeniz Monopoly 3D",
+  "short_name": "Karadeniz 3D",
+  "description": "Gerçek masaüstü dizilişiyle 3D evler, 3D oteller, 6 özel 3D Karadeniz karakter piyonu ve 3D zarlı emlak oyunu.",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#f5f1e8",
-  "theme_color": "#1f6f4a",
+  "background_color": "#120d09",
+  "theme_color": "#163325",
   "orientation": "portrait",
   "lang": "tr",
   "icons": [

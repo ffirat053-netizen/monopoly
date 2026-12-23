@@ -170,13 +170,9 @@ export function MobileActionDock({
           </div>
         </div>
       ) : phase === 'END_TURN' ? (
-        <button
-          type="button"
-          onClick={onEndTurn}
-          className="w-full min-h-[46px] rounded-xl bg-gradient-to-b from-[#dfc06e] to-[#c1973c] hover:from-[#e9cd80] hover:to-[#cfa447] active:scale-[0.98] text-[#0c261b] font-extrabold text-[14.5px] border border-[#f8e6ad]/55 cursor-pointer"
-        >
-          Turu Bitir
-        </button>
+        <div className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0d3323] border border-[#c9a24b]/40 text-center text-[12.5px] font-semibold text-[#f3e4bc] flex items-center justify-center">
+          {lastRollWasDouble ? 'Çift zar! Tekrar atmanız için hazırlanıyor…' : 'Hamle tamamlandı, sıra otomatik geçiyor…'}
+        </div>
       ) : (
         <div className="text-center text-[12px] text-[#d2e0d7] py-1.5">
           Devam etmek için açık pencereyi tamamlayın.

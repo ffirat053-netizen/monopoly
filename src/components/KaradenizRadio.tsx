@@ -12,13 +12,25 @@ import {
   X,
 } from 'lucide-react';
 
+type RadioCategory = 'tumu' | 'karadeniz' | 'pop' | 'slow' | 'nostalji' | 'haber';
+
 interface RadioStation {
   id: string;
   name: string;
   url: string;
   subtitle: string;
+  category: Exclude<RadioCategory, 'tumu'>;
   bitrate?: number;
 }
+
+const RADIO_CATEGORIES: Array<{ id: RadioCategory; label: string }> = [
+  { id: 'tumu', label: 'Tümü' },
+  { id: 'karadeniz', label: 'Karadeniz' },
+  { id: 'pop', label: 'Pop' },
+  { id: 'slow', label: 'Slow' },
+  { id: 'nostalji', label: 'Nostalji' },
+  { id: 'haber', label: 'Haber' },
+];
 
 const RADIO_MIRRORS = [
   'https://de1.api.radio-browser.info',
@@ -28,32 +40,89 @@ const RADIO_MIRRORS = [
 
 const VERIFIED_FALLBACK_STATIONS: RadioStation[] = [
   {
-    id: 'fallback-radyo-karadeniz',
+    id: 'fb-kral-pop',
+    name: 'Kral Pop Radyo',
+    url: 'https://ssldyg.radyotvonline.com/smil/smil:kralpop.smil/playlist.m3u8',
+    subtitle: 'Pop Hit · Türkiye',
+    category: 'pop',
+  },
+  {
+    id: 'fb-power-turk',
+    name: 'Power Türk',
+    url: 'https://listen.powerapp.com.tr/powerturk/mpeg/icecast.audio',
+    subtitle: 'Pop · En Çok Dinlenen',
+    category: 'pop',
+  },
+  {
+    id: 'fb-slow-turk',
+    name: 'Power Love',
+    url: 'https://listen.powerapp.com.tr/powerlove/mpeg/icecast.audio',
+    subtitle: 'Slow · Romantik',
+    category: 'slow',
+  },
+  {
+    id: 'fb-radyo-karadeniz',
     name: 'Radyo Karadeniz',
     url: 'https://radyo1.radyo-dinle.tc:7041/;',
     subtitle: 'Trabzon · Rize · Artvin',
+    category: 'karadeniz',
   },
   {
-    id: 'fallback-karadeniz-stream',
+    id: 'fb-karadeniz-stream',
     name: 'Radyo Karadeniz (Alternatif)',
     url: 'https://radyo1.radyo-dinle.tc/8138/stream',
     subtitle: 'Canlı Karadeniz Yayını',
+    category: 'karadeniz',
+  },
+  {
+    id: 'fb-power-turk-efsane',
+    name: 'PowerTürk Efsane',
+    url: 'https://listen.powerapp.com.tr/powerturkefsane/mpeg/icecast.audio',
+    subtitle: 'Nostalji · 90’lar & 2000’ler',
+    category: 'nostalji',
+  },
+  {
+    id: 'fb-trt-fm',
+    name: 'TRT FM',
+    url: 'https://trt.radyotvonline.net/trtfm',
+    subtitle: 'Popüler · Kültür',
+    category: 'pop',
+  },
+  {
+    id: 'fb-trt-turku',
+    name: 'TRT Türkü',
+    url: 'https://trt.radyotvonline.net/trtturku',
+    subtitle: 'Türk Halk Müziği',
+    category: 'nostalji',
+  },
+  {
+    id: 'fb-trt-haber',
+    name: 'TRT Radyo Haber',
+    url: 'https://trt.radyotvonline.net/trtradyohaber',
+    subtitle: 'Gündem & Haber',
+    category: 'haber',
   },
 ];
 
 const PREF_KEY = 'emlak_krali_radio_prefs';
 
-function loadPrefs(): { volume: number; lastId: string } {
+function loadPrefs(): { volume: number; lastId: string; category: RadioCategory } {
   try {
     const raw = localStorage.getItem(PREF_KEY);
-    if (!raw) return { volume: 0.45, lastId: '' };
+    if (!raw) return { volume: 0.45, lastId: '', category: 'tumu' };
     const parsed = JSON.parse(raw);
+    const cat: RadioCategory =
+      typeof parsed.category === 'string' &&
+      ['tumu', 'karadeniz', 'pop', 'slow', 'nostalji', 'haber'].includes(parsed.category)
+        ? (parsed.category as RadioCategory)
+        : 'tumu';
     return {
       volume: typeof parsed.volume === 'number' ? Math.max(0, Math.min(1, parsed.volume)) : 0.45,
       lastId: typeof parsed.lastId === 'string' ? parsed.lastId : '',
+      category: cat,
     };
   } catch {
-    return { volume: 0.45, lastId: '' };
+    return { volume: 0.45, lastId: '', category: 'tumu' };
   }
 }
 
@@ -69,15 +138,37 @@ interface RawRadioBrowserStation {
   hls?: number;
 }
 
-async function fetchKaradenizStations(): Promise<RadioStation[]> {
+function classifyStation(name: string, tags: string): Exclude<RadioCategory, 'tumu'> {
+  const hay = `${name} ${tags}`.toLocaleLowerCase('tr-TR');
+  if (hay.includes('karadeniz') || hay.includes('trabzon') || hay.includes('rize') || hay.includes('horon')) {
+    return 'karadeniz';
+  }
+  if (hay.includes('haber') || hay.includes('news') || hay.includes('ekonomi') || hay.includes('ntv')) {
+    return 'haber';
+  }
+  if (hay.includes('slow') || hay.includes('love') || hay.includes('romantik') || hay.includes('akustik')) {
+    return 'slow';
+  }
+  if (hay.includes('nostalji') || hay.includes('retro') || hay.includes('90') || hay.includes('80') || hay.includes('türkü') || hay.includes('turku')) {
+    return 'nostalji';
+  }
+  return 'pop';
+}
+
+async function fetchPopularTurkishStations(): Promise<RadioStation[]> {
   const queries = [
-    '/json/stations/search?countrycode=TR&name=karadeniz&hidebroken=true&order=votes&reverse=true&limit=20',
-    '/json/stations/search?countrycode=TR&tag=karadeniz&hidebroken=true&order=votes&reverse=true&limit=15',
-    '/json/stations/search?countrycode=TR&name=trabzon&hidebroken=true&order=votes&reverse=true&limit=10',
-    '/json/stations/search?countrycode=TR&name=rize&hidebroken=true&order=votes&reverse=true&limit=10',
+    '/json/stations/search?countrycode=TR&hidebroken=true&order=clickcount&reverse=true&limit=28',
+    '/json/stations/search?countrycode=TR&name=karadeniz&hidebroken=true&order=votes&reverse=true&limit=10',
+    '/json/stations/search?countrycode=TR&tag=slow&hidebroken=true&order=votes&reverse=true&limit=8',
+    '/json/stations/search?countrycode=TR&tag=nostalgia&hidebroken=true&order=votes&reverse=true&limit=8',
+    '/json/stations/search?countrycode=TR&tag=news&hidebroken=true&order=votes&reverse=true&limit=6',
   ];
 
+  // Seed with reliable direct MP3/Icecast fallbacks (skip HLS in fallback unless supported)
   const byUrl = new Map<string, RadioStation>();
+  for (const s of VERIFIED_FALLBACK_STATIONS) {
+    if (!s.url.includes('.m3u8')) byUrl.set(s.url, s);
+  }
 
   for (const base of RADIO_MIRRORS) {
     try {
@@ -89,16 +180,18 @@ async function fetchKaradenizStations(): Promise<RadioStation[]> {
         )
       );
 
+      let added = 0;
       for (const res of results) {
         if (res.status !== 'fulfilled' || !Array.isArray(res.value)) continue;
         for (const s of res.value) {
           const streamUrl = (s.url_resolved || s.url || '').trim();
-          // Strictly HTTPS non-HLS streams for reliable cross-browser HTMLAudioElement playback
           if (!streamUrl.startsWith('https://')) continue;
-          if (s.hls === 1) continue;
+          if (s.hls === 1 || streamUrl.includes('.m3u8')) continue;
           if (s.lastcheckok === 0) continue;
           if (byUrl.has(streamUrl)) continue;
-          const cleanName = (s.name || 'Karadeniz Radyosu').trim();
+          const cleanName = (s.name || 'Türkiye Radyosu').trim().slice(0, 48);
+          if (!cleanName) continue;
+          const cat = classifyStation(cleanName, s.tags || '');
           const stateLabel = (s.state || '').trim();
           const subtitle = stateLabel
             ? `${stateLabel}${s.bitrate ? ` · ${s.bitrate} kbps` : ''}`
@@ -111,20 +204,20 @@ async function fetchKaradenizStations(): Promise<RadioStation[]> {
             name: cleanName,
             url: streamUrl,
             subtitle,
+            category: cat,
             bitrate: s.bitrate,
           });
+          added += 1;
         }
       }
 
-      if (byUrl.size > 0) break;
+      if (added > 0) break;
     } catch {
       // try next mirror
     }
   }
 
-  const fetched = Array.from(byUrl.values());
-  if (fetched.length > 0) return fetched.slice(0, 18);
-  return VERIFIED_FALLBACK_STATIONS;
+  return Array.from(byUrl.values()).slice(0, 42);
 }
 
 export function KaradenizRadio() {
@@ -132,7 +225,10 @@ export function KaradenizRadio() {
   const initialPrefs = useRef(loadPrefs());
 
   const [open, setOpen] = useState(false);
-  const [stations, setStations] = useState<RadioStation[]>(VERIFIED_FALLBACK_STATIONS);
+  const [category, setCategory] = useState<RadioCategory>(initialPrefs.current.category);
+  const [stations, setStations] = useState<RadioStation[]>(
+    VERIFIED_FALLBACK_STATIONS.filter((s) => !s.url.includes('.m3u8'))
+  );
   const [loadingStations, setLoadingStations] = useState(false);
   const [stationIndex, setStationIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -141,19 +237,22 @@ export function KaradenizRadio() {
   const [muted, setMuted] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const currentStation = stations[stationIndex % Math.max(1, stations.length)] ?? stations[0];
+  const visibleStations =
+    category === 'tumu' ? stations : stations.filter((s) => s.category === category);
+  const safeList = visibleStations.length > 0 ? visibleStations : stations;
+  const currentStation = safeList[stationIndex % Math.max(1, safeList.length)] ?? safeList[0];
 
   // Save prefs
   useEffect(() => {
     try {
       localStorage.setItem(
         PREF_KEY,
-        JSON.stringify({ volume, lastId: currentStation?.id ?? '' })
+        JSON.stringify({ volume, lastId: currentStation?.id ?? '', category })
       );
     } catch {
       // ignore storage errors
     }
-  }, [volume, currentStation?.id]);
+  }, [volume, currentStation?.id, category]);
 
   // Apply volume/mute to audio element
   useEffect(() => {
@@ -164,23 +263,25 @@ export function KaradenizRadio() {
   const loadStations = useCallback(async () => {
     setLoadingStations(true);
     setErrorText(null);
-    const list = await fetchKaradenizStations();
+    const list = await fetchPopularTurkishStations();
     setStations(list);
     const savedIdx = list.findIndex((s) => s.id === initialPrefs.current.lastId);
     if (savedIdx >= 0) setStationIndex(savedIdx);
     setLoadingStations(false);
   }, []);
 
-  // Load real live station list on mount
   useEffect(() => {
     loadStations();
   }, [loadStations]);
 
   const playStation = useCallback(
-    async (idx: number) => {
-      const target = stations[idx % stations.length];
-      if (!target || !audioRef.current) return;
-      setStationIndex(idx % stations.length);
+    async (idx: number, listOverride?: RadioStation[]) => {
+      const pool = listOverride ?? safeList;
+      if (!pool.length || !audioRef.current) return;
+      const clamped = ((idx % pool.length) + pool.length) % pool.length;
+      const target = pool[clamped];
+      if (!target) return;
+      setStationIndex(clamped);
       setErrorText(null);
       setBuffering(true);
 
@@ -196,7 +297,7 @@ export function KaradenizRadio() {
         setErrorText('Bu radyo şu an açılmadı. Sonraki kanalı deneyin.');
       }
     },
-    [stations, muted, volume]
+    [safeList, muted, volume]
   );
 
   const togglePlay = useCallback(async () => {
@@ -212,7 +313,7 @@ export function KaradenizRadio() {
   }, [playing, currentStation, stationIndex, playStation]);
 
   const skip = (dir: 1 | -1) => {
-    const len = stations.length;
+    const len = safeList.length;
     if (len === 0) return;
     const nextIdx = (stationIndex + dir + len) % len;
     if (playing) {
@@ -225,7 +326,6 @@ export function KaradenizRadio() {
 
   return (
     <>
-      {/* Persistent hidden audio element so playback never cuts across Lobby -> Game */}
       <audio
         ref={audioRef}
         preload="none"
@@ -246,11 +346,9 @@ export function KaradenizRadio() {
         }}
       />
 
-      {/* Compact Floating Radio Trigger (bottom-right safe area) */}
       <div className="fixed right-3 bottom-3 sm:right-4 sm:bottom-4 z-40 flex flex-col items-end gap-2 safe-pb">
         {open && (
-          <div className="w-[min(320px,calc(100vw-24px))] rounded-2xl bg-[#0e3022]/96 backdrop-blur-md border border-[#c9a24b]/55 shadow-[0_18px_45px_rgba(0,0,0,0.5)] p-4 text-[#f4f1ea] flex flex-col gap-3 animate-modal-settle">
-            {/* Header */}
+          <div className="w-[min(336px,calc(100vw-24px))] rounded-2xl bg-[#0e3022] border border-[#c9a24b]/60 shadow-[0_18px_45px_rgba(0,0,0,0.58)] p-4 text-[#f4f1ea] flex flex-col gap-2.5 animate-modal-settle">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 min-w-0">
                 <Radio className="w-4 h-4 text-[#e6c97c] shrink-0" />
@@ -258,7 +356,7 @@ export function KaradenizRadio() {
                   className="text-[14px] font-bold truncate"
                   style={{ fontFamily: 'var(--font-display)' }}
                 >
-                  Karadeniz Radyoları
+                  Popüler Türk Radyoları
                 </span>
               </div>
               <div className="flex items-center gap-1 shrink-0">
@@ -266,7 +364,7 @@ export function KaradenizRadio() {
                   type="button"
                   onClick={loadStations}
                   disabled={loadingStations}
-                  className="w-7 h-7 rounded-lg bg-white/8 hover:bg-white/15 flex items-center justify-center cursor-pointer disabled:opacity-50"
+                  className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer disabled:opacity-50"
                   title="Listeyi yenile"
                   aria-label="Radyo listesini yenile"
                 >
@@ -275,7 +373,7 @@ export function KaradenizRadio() {
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
-                  className="w-7 h-7 rounded-lg bg-white/8 hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                  className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
                   aria-label="Radyo panelini kapat"
                 >
                   <X className="w-4 h-4" />
@@ -283,7 +381,28 @@ export function KaradenizRadio() {
               </div>
             </div>
 
-            {/* Active Station Info */}
+            {/* Category filter */}
+            <div className="flex gap-1 overflow-x-auto no-scrollbar pb-0.5">
+              {RADIO_CATEGORIES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    setCategory(c.id);
+                    setStationIndex(0);
+                    setErrorText(null);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                    category === c.id
+                      ? 'bg-[#c9a24b] border-[#e6c97c] text-[#0c261b]'
+                      : 'bg-[#174230] border-white/10 text-[#d0dfd6] hover:bg-[#1f553e]'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
             <div className="rounded-xl bg-[#082016] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[13px] font-semibold truncate text-[#fcfaf5]">
@@ -298,17 +417,16 @@ export function KaradenizRadio() {
                 </div>
               </div>
               <span className="text-[10.5px] font-mono tabular-nums text-[#e6c97c] shrink-0">
-                {stationIndex + 1}/{stations.length}
+                {(stationIndex % Math.max(1, safeList.length)) + 1}/{safeList.length}
               </span>
             </div>
 
             {errorText && (
-              <div className="text-[11.5px] text-[#ffb9b5] bg-[#8c2723]/25 border border-[#e06a64]/35 rounded-lg px-2.5 py-1.5 leading-snug">
+              <div className="text-[11.5px] text-[#ffb9b5] bg-[#8c2723]/30 border border-[#e06a64]/40 rounded-lg px-2.5 py-1.5 leading-snug">
                 {errorText}
               </div>
             )}
 
-            {/* Playback Controls */}
             <div className="flex items-center justify-center gap-3">
               <button
                 type="button"
@@ -342,7 +460,6 @@ export function KaradenizRadio() {
               </button>
             </div>
 
-            {/* Volume */}
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
@@ -372,22 +489,23 @@ export function KaradenizRadio() {
               />
             </div>
 
-            {/* Station List */}
-            {stations.length > 1 && (
-              <div className="max-h-[140px] overflow-y-auto flex flex-col gap-1 pt-2 border-t border-white/10">
-                {stations.map((s, idx) => (
+            {safeList.length > 1 && (
+              <div className="max-h-[146px] overflow-y-auto flex flex-col gap-1 pt-2 border-t border-white/10">
+                {safeList.map((s, idx) => (
                   <button
                     key={s.id}
                     type="button"
                     onClick={() => playStation(idx)}
                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                      idx === stationIndex
+                      idx === stationIndex % safeList.length
                         ? 'bg-[#1c563d] text-[#f5e1a8] font-semibold'
                         : 'text-[#d0dfd6] hover:bg-white/8'
                     }`}
                   >
                     <span className="truncate">{s.name}</span>
-                    <span className="text-[10px] opacity-75 shrink-0">{s.bitrate ? `${s.bitrate}k` : 'FM'}</span>
+                    <span className="text-[10px] opacity-75 shrink-0">
+                      {s.bitrate ? `${s.bitrate}k` : 'FM'}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -395,20 +513,19 @@ export function KaradenizRadio() {
           </div>
         )}
 
-        {/* Floating Button */}
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className={`inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-full border shadow-[0_8px_24px_rgba(0,0,0,0.4)] transition-colors cursor-pointer whitespace-nowrap ${
+          className={`inline-flex items-center gap-2 min-h-[40px] px-3.5 py-1.5 rounded-full border shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-colors cursor-pointer whitespace-nowrap ${
             playing
               ? 'bg-[#c9a24b] text-[#0c261b] border-[#ebd08a] font-bold'
-              : 'bg-[#0e3022]/95 text-[#f2dfb0] border-[#c9a24b]/55 hover:bg-[#174632] font-semibold'
+              : 'bg-[#0e3022] text-[#f2dfb0] border-[#c9a24b]/60 hover:bg-[#174632] font-semibold'
           }`}
-          aria-label="Karadeniz Radyo Çalar"
+          aria-label="Popüler Türk Radyoları"
         >
           <Radio className="w-4 h-4 shrink-0" />
-          <span className="text-[12.5px]">
-            {playing ? 'Radyo Açık' : 'Karadeniz Radyo'}
+          <span className="text-[12px]">
+            {playing ? 'Radyo Açık' : 'Radyolar'}
           </span>
         </button>
       </div>
