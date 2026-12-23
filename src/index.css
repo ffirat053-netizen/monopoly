@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
 
 @theme {
   --font-display: "Fraunces", Georgia, serif;
@@ -293,7 +294,157 @@ html[data-fullscreen='true'] .game-board-frame {
   .animate-token-hop,
   .animate-card-reveal,
   .animate-modal-settle,
-  .animate-float-delta {
+  .animate-float-delta,
+  .es-fade-up,
+  .es-toast-in,
+  .es-pulse-soft {
     animation: none !important;
   }
 }
+
+/* ============================================================
+   ESNAF SİMÜLATÖR — Premium Dual-Theme Design Tokens
+   Midnight Navy #101B2D | Anthracite #182536 | Emerald #0D9972
+   Champagne Gold #D5AD63 | Light Gray #F2F4F7 | White #FFFFFF
+   ============================================================ */
+
+.esnaf-theme-dark {
+  --es-bg: #101B2D;
+  --es-bg-elevated: #142033;
+  --es-surface: #182536;
+  --es-surface-2: #1E2E44;
+  --es-glass: rgba(24, 37, 54, 0.78);
+  --es-header: rgba(16, 27, 45, 0.88);
+  --es-border: rgba(213, 173, 99, 0.16);
+  --es-border-subtle: rgba(255, 255, 255, 0.08);
+  --es-text: #F2F4F7;
+  --es-text-soft: #B4C0D0;
+  --es-muted: #7F90A6;
+  --es-emerald: #0D9972;
+  --es-emerald-soft: rgba(13, 153, 114, 0.16);
+  --es-gold: #D5AD63;
+  --es-gold-soft: rgba(213, 173, 99, 0.15);
+  --es-danger: #EF4444;
+  --es-danger-soft: rgba(239, 68, 68, 0.15);
+  --es-shadow: 0 12px 32px rgba(4, 9, 18, 0.42);
+  --es-shadow-sm: 0 4px 14px rgba(4, 9, 18, 0.28);
+  color-scheme: dark;
+}
+
+.esnaf-theme-light {
+  --es-bg: #F2F4F7;
+  --es-bg-elevated: #EAEEF3;
+  --es-surface: #FFFFFF;
+  --es-surface-2: #F7F9FC;
+  --es-glass: rgba(255, 255, 255, 0.88);
+  --es-header: rgba(255, 255, 255, 0.92);
+  --es-border: rgba(16, 27, 45, 0.1);
+  --es-border-subtle: rgba(16, 27, 45, 0.07);
+  --es-text: #101B2D;
+  --es-text-soft: #3D4E63;
+  --es-muted: #66758A;
+  --es-emerald: #0D9972;
+  --es-emerald-soft: rgba(13, 153, 114, 0.12);
+  --es-gold: #B98C36;
+  --es-gold-soft: rgba(213, 173, 99, 0.18);
+  --es-danger: #DC2626;
+  --es-danger-soft: rgba(220, 38, 38, 0.1);
+  --es-shadow: 0 10px 28px rgba(16, 27, 45, 0.09);
+  --es-shadow-sm: 0 3px 12px rgba(16, 27, 45, 0.06);
+  color-scheme: light;
+}
+
+.es-shell {
+  background-color: var(--es-bg);
+  color: var(--es-text);
+  transition: background-color 0.22s ease, color 0.22s ease;
+}
+
+.es-card {
+  background-color: var(--es-surface);
+  border: 1px solid var(--es-border-subtle);
+  box-shadow: var(--es-shadow-sm);
+}
+
+.es-card-gold {
+  background-color: var(--es-surface);
+  border: 1px solid var(--es-border);
+  box-shadow: var(--es-shadow-sm);
+}
+
+.es-glass {
+  background-color: var(--es-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--es-border-subtle);
+}
+
+.es-header-blur {
+  background-color: var(--es-header);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--es-border-subtle);
+}
+
+.es-input {
+  background-color: var(--es-surface-2);
+  border: 1px solid var(--es-border-subtle);
+  color: var(--es-text);
+}
+
+.es-input:focus {
+  outline: none;
+  border-color: var(--es-gold);
+}
+
+@keyframes es-fade-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes es-toast-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes es-pulse-soft {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.es-fade-up {
+  animation: es-fade-up 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.es-toast-in {
+  animation: es-toast-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.es-pulse-soft {
+  animation: es-pulse-soft 2.4s ease-in-out infinite;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+

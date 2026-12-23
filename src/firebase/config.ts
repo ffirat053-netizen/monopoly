@@ -2,6 +2,7 @@ import { FirebaseApp, initializeApp } from 'firebase/app';
 import {
   Auth,
   GoogleAuthProvider,
+  OAuthProvider,
   getAuth,
   signInAnonymously,
   signInWithPopup,
@@ -62,8 +63,18 @@ export const firebaseConfigured = isConfigComplete;
 export const db = dbInstance;
 export const auth = authInstance;
 
+export const ADMIN_EMAIL = 'ffurkanffirat@gmail.com';
+
+export function isAdminEmail(email?: string | null): boolean {
+  return Boolean(email && email.trim().toLowerCase() === ADMIN_EMAIL);
+}
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const appleProvider = new OAuthProvider('apple.com');
+appleProvider.addScope('email');
+appleProvider.addScope('name');
 
 export function handleFirestoreError(
   error: unknown,
@@ -113,6 +124,26 @@ export async function signInWithGoogle() {
     throw new Error('Firebase yapılandırması eksik');
   }
   return signInWithPopup(auth, googleProvider);
+}
+
+export async function signInWithApple() {
+  if (!auth) {
+    throw new Error('Firebase yapılandırması eksik');
+  }
+  try {
+    return await signInWithPopup(auth, appleProvider);
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+      throw new Error(
+        'Apple ile giriş için Firebase Console > Authentication > Sign-in method bölümünden "Apple" sağlayıcısını etkinleştirin.'
+      );
+    }
+    throw error;
+  }
 }
 
 export async function signInAsGuest() {
